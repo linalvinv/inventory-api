@@ -6,6 +6,7 @@ type StockBalance = { id: number; quantity: number }
 
 async function recordStockChange(
   client: PoolClient,
+  organizationId: number,
   product: StockBalance,
   delta: number,
   kind: StockKind,
@@ -21,13 +22,13 @@ async function recordStockChange(
   }
 
   await client.query(
-    'UPDATE products SET quantity = $2, updated_at = now() WHERE id = $1',
-    [product.id, quantity],
+    'UPDATE products SET quantity = $2, updated_at = now() WHERE id = $1 AND organization_id = $3',
+    [product.id, quantity, organizationId],
   )
   const movement = await client.query(
-    `INSERT INTO stock_movements (product_id, quantity_delta, quantity_after, kind, note, invoice_id)
-     VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-    [product.id, delta, quantity, kind, note, invoiceId],
+    `INSERT INTO stock_movements (product_id, quantity_delta, quantity_after, kind, note, invoice_id, organization_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+    [product.id, delta, quantity, kind, note, invoiceId, organizationId],
   )
   return movement.rows[0]
 }

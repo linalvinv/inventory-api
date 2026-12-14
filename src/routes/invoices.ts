@@ -8,6 +8,7 @@ const router = express.Router()
 const rowId = z.int().positive().max(2_147_483_647)
 const draftInput = z.object({
   client_id: rowId.nullable().default(null),
+  client_location_id: rowId.nullable().optional(),
   discount_cents: z.int().min(0).max(1_000_000_000_000_000).default(0),
   tax_bps: z.int().min(0).max(10_000).default(0),
   items: z.array(z.object({
@@ -20,23 +21,51 @@ const draftInput = z.object({
   { path: ['items'], message: 'Use one line per product' },
 )
 
+const totalCents = z.string().regex(/^\d{1,19}$/).pipe(z.coerce.bigint<string>().max(9_223_372_036_854_775_807n))
 const filters = z.object({
   ...http.pagination,
   q: z.string().trim().max(160).default(''),
   status: z.enum(['all', 'draft', 'finalized', 'void']).default('all'),
   payment: z.enum(['all', 'paid', 'unpaid']).default('all'),
   client: http.id.optional(),
-})
-const customerName = "CASE WHEN i.status = 'draft' THEN c.name ELSE i.client_snapshot ->> 'name' END"
-const invoiceConditions = `
-  WHERE ($1 = 'all' OR i.status = $1)
-    AND ($2 = 'all' OR i.payment_status = $2)
-    AND ($3::integer IS NULL OR i.client_id = $3)
-    AND ($4 = '' OR strpos(i.id::text, $4) > 0 OR strpos(lower(${customerName}), lower($4)) > 0)`
+  location: z.union([z.literal('main'), http.id]).optional(),
+  sort: z.enum(['newest', 'oldest', 'price_asc', 'price_desc']).default('newest'),
+  min_total_cents: totalCents.optional(),
+  max_total_cents: totalCents.optional(),
+}).refine(
+  ({ min_total_cents, max_total_cents }) =>
+    min_total_cents === undefined || max_total_cents === undefined || min_total_cents <= max_total_cents,
+  { path: ['max_total_cents'], message: 'Maximum invoice total must be at least the minimum' },
+)
 
-async function getInvoice(id: number) {
+const newest = 'i.created_at DESC, i.id DESC'
+const invoiceOrder = {
+  newest,
+  oldest: 'i.created_at ASC, i.id ASC',
+  price_asc: 'i.total_cents ASC, ' + newest,
+  price_desc: 'i.total_cents DESC, ' + newest,
+}
+const customerName = "CASE WHEN i.status = 'draft' THEN c.name ELSE i.client_snapshot ->> 'name' END"
+const locationName = "CASE WHEN i.status = 'draft' THEN loc.name ELSE i.client_snapshot ->> 'location_name' END"
+const customerJoins = `
+  LEFT JOIN clients c ON c.id = i.client_id AND c.organization_id = i.organization_id
+  LEFT JOIN client_locations loc ON loc.id = i.client_location_id AND loc.client_id = i.client_id
+    AND loc.organization_id = i.organization_id`
+const invoiceConditions = `
+  WHERE i.organization_id = $1
+    AND ($2::integer IS NULL OR i.client_id = $2)
+    AND ($3 = 'all' OR i.status = $3)
+    AND ($4 = 'all' OR i.payment_status = $4)
+    AND ($5 = '' OR strpos(i.id::text, $5) > 0 OR strpos(lower(${customerName}), lower($5)) > 0
+      OR strpos(lower(${locationName}), lower($5)) > 0)
+    AND (NOT $6::boolean OR i.client_location_id IS NULL)
+    AND ($7::integer IS NULL OR i.client_location_id = $7)
+    AND ($8::bigint IS NULL OR i.total_cents >= $8)
+    AND ($9::bigint IS NULL OR i.total_cents <= $9)`
+
+async function getInvoice(organizationId: number, id: number) {
   const result = await pool.query(
-    `SELECT i.*, ${customerName} AS client_name,
+    `SELECT i.*, ${customerName} AS client_name, ${locationName} AS client_location_name,
       coalesce((
         SELECT json_agg(json_build_object(
           'product_id', li.product_id,
@@ -45,90 +74,92 @@ async function getInvoice(id: number) {
           'quantity', li.quantity,
           'unit_price_cents', li.unit_price_cents
         ) ORDER BY li.product_id)
-        FROM invoice_items li JOIN products p ON p.id = li.product_id WHERE li.invoice_id = i.id
+        FROM invoice_items li JOIN products p ON p.id = li.product_id
+        WHERE li.invoice_id = i.id AND li.organization_id = i.organization_id
       ), '[]'::json) AS items
-     FROM invoices i LEFT JOIN clients c ON c.id = i.client_id WHERE i.id = $1`,
-    [id],
+     FROM invoices i ${customerJoins} WHERE i.id = $1 AND i.organization_id = $2`,
+    [id, organizationId],
   )
   if (!result.rowCount) throw new http.HttpError(404, 'Invoice not found')
   return result.rows[0]
 }
 
-router.get('/invoices', async (request, response) => {
-  const input = filters.parse(request.query)
-  const parameters = [input.status, input.payment, input.client ?? null, input.q]
+async function listInvoices(organizationId: number, input: z.infer<typeof filters>, historyClientId?: number) {
+  const parameters = [
+    organizationId, historyClientId ?? input.client ?? null, input.status, input.payment, input.q,
+    input.location === 'main', typeof input.location === 'number' ? input.location : null,
+    input.min_total_cents ?? null, input.max_total_cents ?? null,
+  ]
+  const clientTotals = historyClientId === undefined ? '' : `,
+    count(*) FILTER (WHERE i.status = 'finalized')::integer AS purchases,
+    coalesce(sum(i.total_cents) FILTER (WHERE i.status = 'finalized'), 0)::text AS spending_cents`
   const [items, count] = await Promise.all([
     pool.query(
       `SELECT i.id, i.client_id, i.status, i.payment_status, i.total_cents, i.created_at, i.finalized_at,
-         ${customerName} AS client_name
-       FROM invoices i LEFT JOIN clients c ON c.id = i.client_id ${invoiceConditions}
-       ORDER BY i.id DESC LIMIT $5 OFFSET $6`,
+         ${customerName} AS client_name, ${locationName} AS client_location_name
+       FROM invoices i ${customerJoins} ${invoiceConditions}
+       ORDER BY ${invoiceOrder[input.sort]} LIMIT $10 OFFSET $11`,
       [...parameters, input.limit, (input.page - 1) * input.limit],
     ),
     pool.query<{ total: number }>(
-      `SELECT count(*)::integer AS total FROM invoices i LEFT JOIN clients c ON c.id = i.client_id ${invoiceConditions}`,
+      `SELECT count(*)::integer AS total ${clientTotals} FROM invoices i ${customerJoins} ${invoiceConditions}`,
       parameters,
     ),
   ])
-  response.json({ items: items.rows, total: count.rows[0]?.total ?? 0, page: input.page, limit: input.limit })
+  return { items: items.rows, ...count.rows[0], page: input.page, limit: input.limit }
+}
+
+router.get('/invoices', async (request, response) => {
+  response.json(await listInvoices(response.locals.organization.id, filters.parse(request.query)))
 })
 
 router.get('/invoices/:id', async (request, response) => {
-  response.json(await getInvoice(http.id.parse(request.params.id)))
+  response.json(await getInvoice(response.locals.organization.id, http.id.parse(request.params.id)))
 })
 
 router.post('/invoices', async (request, response) => {
-  const id = await invoices.saveDraft(draftInput.parse(request.body), null)
-  response.status(201).json(await getInvoice(id))
+  const organizationId = response.locals.organization.id
+  const id = await invoices.saveDraft(organizationId, draftInput.parse(request.body), null)
+  response.status(201).json(await getInvoice(organizationId, id))
 })
 
 router.put('/invoices/:id', async (request, response) => {
   const id = http.id.parse(request.params.id)
-  await invoices.saveDraft(draftInput.parse(request.body), id)
-  response.json(await getInvoice(id))
+  const organizationId = response.locals.organization.id
+  await invoices.saveDraft(organizationId, draftInput.parse(request.body), id)
+  response.json(await getInvoice(organizationId, id))
 })
 
 router.post('/invoices/:id/finalize', async (request, response) => {
   const id = http.id.parse(request.params.id)
-  await invoices.finalizeInvoice(id)
-  response.json(await getInvoice(id))
+  const organizationId = response.locals.organization.id
+  await invoices.finalizeInvoice(organizationId, id)
+  response.json(await getInvoice(organizationId, id))
 })
 
 router.patch('/invoices/:id/payment', async (request, response) => {
   const id = http.id.parse(request.params.id)
   const input = z.object({ payment_status: z.enum(['paid', 'unpaid']) }).strict().parse(request.body)
-  await invoices.markPayment(id, input.payment_status)
-  response.json(await getInvoice(id))
+  const organizationId = response.locals.organization.id
+  await invoices.markPayment(organizationId, id, input.payment_status)
+  response.json(await getInvoice(organizationId, id))
 })
 
 router.post('/invoices/:id/void', async (request, response) => {
   const id = http.id.parse(request.params.id)
   const input = z.object({ reason: z.string().trim().min(1).max(500) }).strict().parse(request.body)
-  await invoices.voidInvoice(id, input.reason)
-  response.json(await getInvoice(id))
+  const organizationId = response.locals.organization.id
+  await invoices.voidInvoice(organizationId, id, input.reason)
+  response.json(await getInvoice(organizationId, id))
 })
 
 router.get('/clients/:id/history', async (request, response) => {
   const id = http.id.parse(request.params.id)
-  const pagination = z.object(http.pagination).parse(request.query)
-  const client = await pool.query('SELECT id FROM clients WHERE id = $1', [id])
+  const organizationId = response.locals.organization.id
+  const input = filters.parse(request.query)
+  const client = await pool.query('SELECT id FROM clients WHERE id = $1 AND organization_id = $2', [id, organizationId])
   if (!client.rowCount) throw new http.HttpError(404, 'Client not found')
-
-  const [items, summary] = await Promise.all([
-    pool.query(
-      `SELECT id, status, payment_status, total_cents, created_at, finalized_at
-       FROM invoices WHERE client_id = $1 ORDER BY id DESC LIMIT $2 OFFSET $3`,
-      [id, pagination.limit, (pagination.page - 1) * pagination.limit],
-    ),
-    pool.query(
-      `SELECT count(*)::integer AS total,
-         count(*) FILTER (WHERE status = 'finalized')::integer AS purchases,
-         coalesce(sum(total_cents) FILTER (WHERE status = 'finalized'), 0)::text AS spending_cents
-       FROM invoices WHERE client_id = $1`,
-      [id],
-    ),
-  ])
-  response.json({ items: items.rows, ...summary.rows[0], page: pagination.page, limit: pagination.limit })
+  response.json(await listInvoices(organizationId, input, id))
 })
 
 export = router

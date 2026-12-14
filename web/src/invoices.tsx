@@ -1,36 +1,15 @@
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
-import { query, save, useAction, useResource } from './api'
-import type { Client, Invoice, InvoiceSummary, Page, Product } from './models'
-import { Badge, date, decimal, Feedback, Field, Header, hundredths, InvoiceBadge, InvoiceTable, money, Pagination, Panel } from './ui'
+import { useParams } from 'react-router-dom'
+import { InvoiceList } from './invoice-list'
+import { query, useSave, useAction, useResource, WorkspaceScope } from './api'
+import type { Client, ClientLocation, Invoice, Page, Product } from './models'
+import { WorkspaceLink, useWorkspaceNavigate, Badge, date, decimal, Feedback, Field, Header, hundredths, InvoiceBadge, money, Panel } from './ui'
 
 export function InvoicesPage() {
-  const [search, setSearch] = useState('')
-  const [status, setStatus] = useState('all')
-  const [payment, setPayment] = useState('all')
-  const [page, setPage] = useState(1)
-  const invoices = useResource<Page<InvoiceSummary>>('/invoices' + query({ q: search, status, payment, page }))
   return <>
-    <Header title="Invoices" actions={<Link className="button" to="/invoices/new">New invoice</Link>} />
-    <Panel>
-      <div className="filters">
-        <Field label="Search"><input type="search" placeholder="Invoice number or client" value={search}
-          onChange={(event) => { setSearch(event.target.value); setPage(1) }} /></Field>
-        <Field label="Status"><select value={status} onChange={(event) => { setStatus(event.target.value); setPage(1) }}>
-          <option value="all">All statuses</option><option value="draft">Draft</option>
-          <option value="finalized">Finalized</option><option value="void">Void</option>
-        </select></Field>
-        <Field label="Payment"><select value={payment} onChange={(event) => { setPayment(event.target.value); setPage(1) }}>
-          <option value="all">Any payment status</option><option value="paid">Paid</option><option value="unpaid">Unpaid</option>
-        </select></Field>
-      </div>
-      <Feedback error={invoices.error} loading={!invoices.data} />
-      {invoices.data && <>
-        <InvoiceTable items={invoices.data.items} />
-        <Pagination page={page} total={invoices.data.total} limit={invoices.data.limit} change={setPage} />
-      </>}
-    </Panel>
+    <Header title="Invoices" actions={<WorkspaceLink className="button" to="/invoices/new">New invoice</WorkspaceLink>} />
+    <InvoiceList searchable />
   </>
 }
 
@@ -38,6 +17,7 @@ type ClientChoice = Pick<Client, 'id' | 'name'>
 type DraftLine = { id: number; sku: string; name: string; units: string; price: string }
 
 function ClientPicker({ selected, choose }: { selected: ClientChoice | null; choose: (client: ClientChoice | null) => void }) {
+  const save = useSave()
   const [search, setSearch] = useState('')
   const [adding, setAdding] = useState(false)
   const clients = useResource<Page<Client>>('/clients' + query({ q: search, limit: 30 }))
@@ -60,7 +40,8 @@ function ClientPicker({ selected, choose }: { selected: ClientChoice | null; cho
   </button>}>
     <div className="panel-body">
       <div className="form-grid">
-        <Field label="Search clients"><input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name or email" /></Field>
+        <Field label="Search clients"><input type="search" value={search} onChange={(event) => setSearch(event.target.value)}
+          placeholder="Name, location, or email" /></Field>
         <Field label="Invoice client"><select value={selected?.id ?? ''} onChange={(event) => {
           const id = Number(event.target.value)
           choose(options.find((item) => item.id === id) ?? (selected?.id === id ? selected : null))
@@ -84,11 +65,39 @@ function ClientPicker({ selected, choose }: { selected: ClientChoice | null; cho
   </Panel>
 }
 
+function LocationPicker({ clientId, selected, choose }: {
+  clientId: number
+  selected: number | null
+  choose: (id: number | null) => void
+}) {
+  const locations = useResource<{ items: ClientLocation[] }>('/clients/' + clientId + '/locations')
+  if (!locations.data) return <Feedback error={locations.error} loading />
+  const active = locations.data.items.filter((item) => !item.archived_at)
+  if (!active.length && selected === null) return null
+  const location = locations.data.items.find((item) => item.id === selected)
+  return <Panel title="Billing location">
+    <div className="panel-body form-grid">
+      <Field label="Location"><select value={selected ?? ''} onChange={(event) => choose(Number(event.target.value) || null)}>
+        <option value="">Main billing details</option>
+        {selected !== null && !active.some((item) => item.id === selected) &&
+          <option value={selected} disabled>{location?.name ?? 'Location'} (unavailable)</option>}
+        {active.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+      </select></Field>
+      {location && <div className="invoice-location-preview">
+        {location.billing_address && <p className="address">{location.billing_address}</p>}
+        {location.email && <p>{location.email}</p>}
+      </div>}
+    </div>
+  </Panel>
+}
+
 function DraftEditor({ invoice }: { invoice?: Invoice }) {
-  const navigate = useNavigate()
+  const save = useSave()
+  const navigate = useWorkspaceNavigate()
   const [client, setClient] = useState<ClientChoice | null>(
     invoice?.client_id ? { id: invoice.client_id, name: invoice.client_name ?? 'Selected client' } : null,
   )
+  const [locationId, setLocationId] = useState(invoice?.client_location_id ?? null)
   const [lines, setLines] = useState<DraftLine[]>(() => invoice?.items.map((item) => ({
     id: item.product_id,
     sku: item.product_sku,
@@ -120,6 +129,7 @@ function DraftEditor({ invoice }: { invoice?: Invoice }) {
     void action.run(async () => {
       const result = await save<Invoice>(invoice ? '/invoices/' + invoice.id : '/invoices', invoice ? 'PUT' : 'POST', {
         client_id: client?.id ?? null,
+        client_location_id: client ? locationId : null,
         discount_cents: hundredths(String(fields.get('discount'))),
         tax_bps: hundredths(String(fields.get('tax'))),
         items: lines.map((line) => ({
@@ -134,9 +144,13 @@ function DraftEditor({ invoice }: { invoice?: Invoice }) {
 
   return <>
     <Header title={invoice ? 'Edit invoice #' + invoice.id : 'New invoice'} actions={
-      <Link className="button secondary" to={invoice ? '/invoices/' + invoice.id : '/invoices'}>Cancel</Link>
+      <WorkspaceLink className="button secondary" to={invoice ? '/invoices/' + invoice.id : '/invoices'}>Cancel</WorkspaceLink>
     } />
-    <ClientPicker selected={client} choose={setClient} />
+    <ClientPicker selected={client} choose={(next) => {
+      if (next?.id !== client?.id) setLocationId(null)
+      setClient(next)
+    }} />
+    {client && <LocationPicker clientId={client.id} selected={locationId} choose={setLocationId} />}
     <Panel title="Invoice items">
       <form onSubmit={submit}>
         <div className="panel-body line-builder">
@@ -191,6 +205,8 @@ export function EditInvoice() {
 }
 
 export function InvoicePage() {
+  const save = useSave()
+  const demo = Boolean(useContext(WorkspaceScope).transport)
   const { id = '' } = useParams()
   const invoice = useResource<Invoice>('/invoices/' + id)
   const action = useAction()
@@ -229,9 +245,9 @@ export function InvoicePage() {
   return <>
     <div className="screen-only">
       <Header title={'Invoice #' + id} actions={<>
-        <Link className="button secondary" to="/invoices">Back to invoices</Link>
+        <WorkspaceLink className="button secondary" to="/invoices">Back to invoices</WorkspaceLink>
         {record?.status === 'draft' && <>
-          <Link className="button secondary" to={invoicePath + '/edit'}>Edit draft</Link>
+          <WorkspaceLink className="button secondary" to={invoicePath + '/edit'}>Edit draft</WorkspaceLink>
           <button className="button" disabled={action.busy || !record.items.length} onClick={finalize}>Finalize invoice</button>
         </>}
         {record && record.status !== 'draft' && <button className="button" onClick={() => window.print()}>Print invoice</button>}
@@ -242,7 +258,7 @@ export function InvoicePage() {
       <article className="panel invoice-sheet">
         <header className="invoice-heading">
           <div>
-            <p className="invoice-label">Invoice</p>
+            <p className="invoice-label">{demo ? 'Sample invoice' : 'Invoice'}</p>
             <h2>#{record.id}</h2>
             <div className="actions"><InvoiceBadge status={record.status} />
               <Badge tone={record.payment_status === 'paid' ? 'green' : 'amber'}>
@@ -254,6 +270,9 @@ export function InvoicePage() {
             <dt>{record.finalized_at ? 'Issued' : 'Created'}</dt>
             <dd>{date(record.finalized_at ?? record.created_at)}</dd>
             <dt>Bill to</dt><dd>{record.client_name ?? 'Walk-in'}</dd>
+            {record.client_location_name && <dd>{record.client_location_name}</dd>}
+            {record.client_snapshot?.contact_name && <dd>{record.client_snapshot.contact_name}</dd>}
+            {record.client_snapshot?.email && <dd>{record.client_snapshot.email}</dd>}
             {record.client_snapshot?.billing_address && <dd className="address">{record.client_snapshot.billing_address}</dd>}
           </dl>
         </header>

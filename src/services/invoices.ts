@@ -4,8 +4,14 @@ import inventory = require('./inventory')
 import transaction = require('./transaction')
 
 type Line = { product_id: number; quantity: number; unit_price_cents: number }
-type Draft = { client_id: number | null; discount_cents: number; tax_bps: number; items: Line[] }
-type Invoice = { id: number; status: 'draft' | 'finalized' | 'void'; client_id: number | null }
+type Draft = {
+  client_id: number | null
+  client_location_id?: number | null | undefined
+  discount_cents: number
+  tax_bps: number
+  items: Line[]
+}
+type Invoice = { id: number; status: 'draft' | 'finalized' | 'void'; client_id: number | null; client_location_id: number | null }
 type LockedProduct = {
   id: number
   sku: string
@@ -16,23 +22,37 @@ type LockedProduct = {
   category_name: string | null
 }
 
-async function lockInvoice(client: PoolClient, id: number) {
-  const result = await client.query<Invoice>('SELECT id, status, client_id FROM invoices WHERE id = $1 FOR UPDATE', [id])
+async function lockInvoice(client: PoolClient, organizationId: number, id: number) {
+  const result = await client.query<Invoice>(
+    `SELECT id, status, client_id, client_location_id
+     FROM invoices WHERE id = $1 AND organization_id = $2 FOR UPDATE`, [id, organizationId],
+  )
   const invoice = result.rows[0]
   if (!invoice) throw new http.HttpError(404, 'Invoice not found')
   return invoice
 }
 
-async function findClientSnapshot(client: PoolClient, id: number | null) {
-  if (id === null) return null
+async function findClientSnapshot(client: PoolClient, organizationId: number, id: number | null, locationId: number | null) {
+  if (id === null) {
+    if (locationId !== null) throw new http.HttpError(409, 'Select a client before choosing a location')
+    return null
+  }
   const result = await client.query(
-    `SELECT name, contact_name, email, phone, billing_address FROM clients
-     WHERE id = $1 AND archived_at IS NULL FOR SHARE`,
-    [id],
+    `SELECT name, contact_name, email, additional_emails, phone, billing_address FROM clients
+     WHERE id = $1 AND organization_id = $2 AND archived_at IS NULL FOR SHARE`,
+    [id, organizationId],
   )
   const customer = result.rows[0]
   if (!customer) throw new http.HttpError(409, 'Select an active client or use a walk-in invoice')
-  return customer
+  if (locationId === null) return customer
+
+  const location = await client.query(
+    `SELECT name AS location_name, contact_name, email, additional_emails, phone, billing_address
+     FROM client_locations WHERE id = $1 AND client_id = $2 AND organization_id = $3 AND archived_at IS NULL
+     FOR SHARE`, [locationId, id, organizationId],
+  )
+  if (!location.rowCount) throw new http.HttpError(409, 'Select an active location for this client or use main billing details')
+  return { ...customer, ...location.rows[0] }
 }
 
 function calculateTotals(draft: Draft) {
@@ -44,68 +64,71 @@ function calculateTotals(draft: Draft) {
   return { subtotal, discount, tax, total: taxable + tax }
 }
 
-async function saveDraft(input: Draft, id: number | null) {
+async function saveDraft(organizationId: number, input: Draft, id: number | null) {
   const totals = calculateTotals(input)
 
   return transaction(async (client) => {
-    if (id !== null && (await lockInvoice(client, id)).status !== 'draft') {
+    const invoice = id === null ? null : await lockInvoice(client, organizationId, id)
+    if (invoice && invoice.status !== 'draft') {
       throw new http.HttpError(409, 'Only draft invoices can be edited')
     }
-    await findClientSnapshot(client, input.client_id)
+    const locationId = input.client_location_id === undefined && invoice?.client_id === input.client_id
+      ? invoice.client_location_id : input.client_location_id ?? null
+    await findClientSnapshot(client, organizationId, input.client_id, locationId)
     const productIds = input.items.map((item) => item.product_id)
     const products = await client.query(
-      'SELECT id FROM products WHERE id = ANY($1::integer[]) AND archived_at IS NULL ORDER BY id FOR SHARE',
-      [productIds],
+      `SELECT id FROM products WHERE id = ANY($1::integer[]) AND organization_id = $2 AND archived_at IS NULL
+       ORDER BY id FOR SHARE`, [productIds, organizationId],
     )
     if (products.rowCount !== productIds.length) {
       throw new http.HttpError(409, 'Every line must refer to a different active product')
     }
 
-    const values = [input.client_id, totals.subtotal, totals.discount, input.tax_bps, totals.tax, totals.total]
+    const values = [input.client_id, locationId, totals.subtotal, totals.discount, input.tax_bps, totals.tax, totals.total, organizationId]
     if (id === null) {
       const created = await client.query<{ id: number }>(
-        `INSERT INTO invoices (client_id, subtotal_cents, discount_cents, tax_bps, tax_cents, total_cents)
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+        `INSERT INTO invoices (client_id, client_location_id, subtotal_cents, discount_cents, tax_bps, tax_cents, total_cents, organization_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
         values,
       )
       id = created.rows[0]!.id
     } else {
       await client.query(
-        `UPDATE invoices SET client_id = $1, subtotal_cents = $2, discount_cents = $3,
-           tax_bps = $4, tax_cents = $5, total_cents = $6, updated_at = now() WHERE id = $7`,
+        `UPDATE invoices SET client_id = $1, client_location_id = $2, subtotal_cents = $3, discount_cents = $4,
+           tax_bps = $5, tax_cents = $6, total_cents = $7, updated_at = now() WHERE id = $9 AND organization_id = $8`,
         [...values, id],
       )
-      await client.query('DELETE FROM invoice_items WHERE invoice_id = $1', [id])
+      await client.query('DELETE FROM invoice_items WHERE invoice_id = $1 AND organization_id = $2', [id, organizationId])
     }
     for (const item of input.items) {
       await client.query(
-        `INSERT INTO invoice_items (invoice_id, product_id, quantity, unit_price_cents)
-         VALUES ($1, $2, $3, $4)`,
-        [id, item.product_id, item.quantity, item.unit_price_cents],
+        `INSERT INTO invoice_items (invoice_id, product_id, quantity, unit_price_cents, organization_id)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [id, item.product_id, item.quantity, item.unit_price_cents, organizationId],
       )
     }
     return id
   })
 }
 
-async function finalizeInvoice(id: number) {
+async function finalizeInvoice(organizationId: number, id: number) {
   return transaction(async (client) => {
-    const invoice = await lockInvoice(client, id)
+    const invoice = await lockInvoice(client, organizationId, id)
     if (invoice.status === 'finalized') return
     if (invoice.status !== 'draft') throw new http.HttpError(409, 'Only a draft invoice can be finalized')
 
-    const snapshot = await findClientSnapshot(client, invoice.client_id)
+    const snapshot = await findClientSnapshot(client, organizationId, invoice.client_id, invoice.client_location_id)
     const { rows: items } = await client.query<Line>(
-      'SELECT product_id, quantity, unit_price_cents FROM invoice_items WHERE invoice_id = $1 ORDER BY product_id',
-      [id],
+      `SELECT product_id, quantity, unit_price_cents FROM invoice_items
+       WHERE invoice_id = $1 AND organization_id = $2 ORDER BY product_id`, [id, organizationId],
     )
     if (!items.length) throw new http.HttpError(409, 'Add at least one line before finalizing')
 
     const products = await client.query<LockedProduct>(
       `SELECT p.id, p.sku, p.name, p.cost_cents, p.quantity, p.archived_at, c.name AS category_name
        FROM products p LEFT JOIN categories c ON c.id = p.category_id
-       WHERE p.id = ANY($1::integer[]) ORDER BY p.id FOR UPDATE OF p`,
-      [items.map((item) => item.product_id)],
+       WHERE p.id = ANY($1::integer[]) AND p.organization_id = $2 ORDER BY p.id FOR UPDATE OF p`,
+      [items.map((item) => item.product_id), organizationId],
     )
     const productsById = new Map(products.rows.map((product) => [product.id, product]))
 
@@ -114,41 +137,41 @@ async function finalizeInvoice(id: number) {
       if (!product || product.archived_at) throw new http.HttpError(409, 'An invoice product is archived or missing')
       if (product.quantity < item.quantity) throw new http.HttpError(409, 'Insufficient stock for ' + product.sku)
 
-      await inventory.recordStockChange(client, product, -item.quantity, 'sale', 'Invoice #' + id, id)
+      await inventory.recordStockChange(client, organizationId, product, -item.quantity, 'sale', 'Invoice #' + id, id)
       await client.query(
         `UPDATE invoice_items SET unit_cost_cents = $3, product_sku = $4, product_name = $5, category_name = $6
-         WHERE invoice_id = $1 AND product_id = $2`,
-        [id, product.id, product.cost_cents, product.sku, product.name, product.category_name],
+         WHERE invoice_id = $1 AND product_id = $2 AND organization_id = $7`,
+        [id, product.id, product.cost_cents, product.sku, product.name, product.category_name, organizationId],
       )
     }
 
     await client.query(
       `UPDATE invoices SET status = 'finalized', finalized_at = now(), updated_at = now(), client_snapshot = $2
-       WHERE id = $1`,
-      [id, snapshot],
+       WHERE id = $1 AND organization_id = $3`,
+      [id, snapshot, organizationId],
     )
   })
 }
 
-async function markPayment(id: number, status: 'paid' | 'unpaid') {
+async function markPayment(organizationId: number, id: number, status: 'paid' | 'unpaid') {
   return transaction(async (client) => {
-    const invoice = await lockInvoice(client, id)
+    const invoice = await lockInvoice(client, organizationId, id)
     if (invoice.status === 'void') throw new http.HttpError(409, 'Cannot change payment status for a void invoice')
     await client.query(
-      'UPDATE invoices SET payment_status = $2, updated_at = now() WHERE id = $1',
-      [id, status],
+      'UPDATE invoices SET payment_status = $2, updated_at = now() WHERE id = $1 AND organization_id = $3',
+      [id, status, organizationId],
     )
   })
 }
 
-async function voidInvoice(id: number, reason: string) {
+async function voidInvoice(organizationId: number, id: number, reason: string) {
   return transaction(async (client) => {
-    const invoice = await lockInvoice(client, id)
+    const invoice = await lockInvoice(client, organizationId, id)
     if (invoice.status === 'void') return
     if (invoice.status !== 'finalized') throw new http.HttpError(409, 'Only finalized invoices can be voided')
     await client.query(
-      "UPDATE invoices SET status = 'void', voided_at = now(), void_reason = $2, updated_at = now() WHERE id = $1",
-      [id, reason],
+      `UPDATE invoices SET status = 'void', voided_at = now(), void_reason = $2, updated_at = now()
+       WHERE id = $1 AND organization_id = $3`, [id, reason, organizationId],
     )
   })
 }

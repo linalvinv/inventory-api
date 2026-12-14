@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
-import { query, save, useAction, useResource } from './api'
+import { useParams } from 'react-router-dom'
+import { query, useSave, useAction, useResource } from './api'
 import type { Category, Movement, Page, Product } from './models'
-import { date, decimal, Feedback, Field, Header, hundredths, money, Pagination, Panel, StockBadge } from './ui'
+import { WorkspaceLink, useWorkspaceNavigate, date, decimal, Feedback, Field, Header, hundredths, money, Pagination, Panel, StockBadge } from './ui'
 
 export function ProductTable({ products }: { products: Product[] }) {
   if (!products.length) return <Feedback empty="No products match these filters." />
@@ -12,7 +12,7 @@ export function ProductTable({ products }: { products: Product[] }) {
       <th>Product</th><th>Category</th><th className="number">Price</th><th className="number">On hand</th><th>Status</th>
     </tr></thead>
     <tbody>{products.map((product) => <tr key={product.id}>
-      <td><Link className="table-link" to={'/inventory/' + product.id}>{product.name}</Link><small className="sku">{product.sku}</small></td>
+      <td><WorkspaceLink className="table-link" to={'/inventory/' + product.id}>{product.name}</WorkspaceLink><small className="sku">{product.sku}</small></td>
       <td>{product.category_name ?? '—'}</td>
       <td className="number">{money(product.price_cents)}</td>
       <td className="number tabular">{product.quantity.toLocaleString('en-US')}</td>
@@ -22,6 +22,7 @@ export function ProductTable({ products }: { products: Product[] }) {
 }
 
 function CategoryManager({ categories, reload }: { categories: Category[]; reload: () => void }) {
+  const save = useSave()
   const action = useAction()
   function submit(event: FormEvent<HTMLFormElement>, category?: Category) {
     event.preventDefault()
@@ -73,7 +74,7 @@ export function InventoryPage() {
   }
 
   return <>
-    <Header title="Inventory" actions={<Link className="button" to="/inventory/new">Add product</Link>} />
+    <Header title="Inventory" actions={<WorkspaceLink className="button" to="/inventory/new">Add product</WorkspaceLink>} />
     <Panel>
       <div className="filters">
         <Field label="Search"><input type="search" value={search} onChange={(event) => filter(setSearch, event.target.value)} placeholder="Product name or SKU" /></Field>
@@ -103,6 +104,7 @@ export function InventoryPage() {
 }
 
 function ProductForm({ product, categories, done }: { product?: Product; categories: Category[]; done: (product: Product) => void }) {
+  const save = useSave()
   const action = useAction()
   const archived = Boolean(product?.archived_at)
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -139,16 +141,16 @@ function ProductForm({ product, categories, done }: { product?: Product; categor
     <Feedback error={action.error} />
     {!archived && <div className="actions form-actions">
       <button className="button" disabled={action.busy}>{product ? 'Save changes' : 'Create product'}</button>
-      {!product && <Link className="button secondary" to="/inventory">Cancel</Link>}
+      {!product && <WorkspaceLink className="button secondary" to="/inventory">Cancel</WorkspaceLink>}
     </div>}
   </form>
 }
 
 export function NewProduct() {
-  const navigate = useNavigate()
+  const navigate = useWorkspaceNavigate()
   const categories = useResource<{ items: Category[] }>('/categories')
   return <>
-    <Header title="Add product" actions={<Link className="button secondary" to="/inventory">Back to inventory</Link>} />
+    <Header title="Add product" actions={<WorkspaceLink className="button secondary" to="/inventory">Back to inventory</WorkspaceLink>} />
     <Panel title="Product details">
       <Feedback error={categories.error} loading={!categories.data} />
       {categories.data && <ProductForm categories={categories.data.items} done={(product) => navigate('/inventory/' + product.id)} />}
@@ -157,6 +159,7 @@ export function NewProduct() {
 }
 
 function StockForm({ product, done }: { product: Product; done: () => void }) {
+  const save = useSave()
   const archived = Boolean(product.archived_at)
   const [kind, setKind] = useState(archived ? 'adjustment' : 'receipt')
   const action = useAction()
@@ -191,6 +194,7 @@ function StockForm({ product, done }: { product: Product; done: () => void }) {
 }
 
 export function ProductPage() {
+  const save = useSave()
   const { id = '' } = useParams()
   const [page, setPage] = useState(1)
   const product = useResource<Product>('/products/' + id)
@@ -209,7 +213,7 @@ export function ProductPage() {
 
   return <>
     <Header title={item?.name ?? 'Product'} description={item?.sku ?? ''} actions={<>
-      <Link className="button secondary" to="/inventory">Back to inventory</Link>
+      <WorkspaceLink className="button secondary" to="/inventory">Back to inventory</WorkspaceLink>
       {item && !item.archived_at && <button className="button secondary danger" disabled={action.busy} onClick={archive}>Archive</button>}
     </>} />
     <Feedback error={product.error ?? categories.error ?? action.error} loading={!item} />
@@ -233,7 +237,7 @@ export function ProductPage() {
           <thead><tr><th>Date</th><th>Movement</th><th>Reference</th><th className="number">Change</th><th className="number">Balance</th></tr></thead>
           <tbody>{movements.data.items.map((movement) => <tr key={movement.id}>
             <td>{date(movement.created_at)}</td><td className="capitalize">{movement.kind}</td>
-            <td>{movement.invoice_id ? <Link to={'/invoices/' + movement.invoice_id}>{movement.note}</Link> : movement.note}</td>
+            <td>{movement.invoice_id ? <WorkspaceLink to={'/invoices/' + movement.invoice_id}>{movement.note}</WorkspaceLink> : movement.note}</td>
             <td className={'number ' + (movement.quantity_delta > 0 ? 'positive' : '')}>
               {movement.quantity_delta > 0 ? '+' : ''}{movement.quantity_delta}
             </td>

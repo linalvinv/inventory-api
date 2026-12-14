@@ -27,6 +27,7 @@
   },
   "scripts": {
     "build": "npm run typecheck && tsc --rootDir src --outDir dist && vite build web",
+    "db:claim": "node --env-file=.env scripts/claim-legacy.cjs",
     "db:setup": "node --env-file=.env scripts/setup-database.cjs",
     "dev": "node --env-file=.env --import tsx --watch src/server.ts",
     "dev:web": "vite web",

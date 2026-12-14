@@ -1,7 +1,27 @@
-import { cloneElement, useId } from 'react'
+import { cloneElement, useContext, useId } from 'react'
 import type { ReactElement, ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
+import type { LinkProps } from 'react-router-dom'
+import { WorkspaceScope } from './api'
 import type { InvoiceSummary, Product } from './models'
+
+export function PublicHeader({ children, home = '/' }: { children?: ReactNode; home?: string }) {
+  return <header className="public-header">
+    <Link className="brand" to={home}>Inventory<span aria-hidden="true">.</span></Link>
+    <nav className="actions" aria-label="Account">{children}</nav>
+  </header>
+}
+
+export function WorkspaceLink({ to, ...props }: Omit<LinkProps, 'to'> & { to: string }) {
+  const { prefix } = useContext(WorkspaceScope)
+  return <Link to={prefix + to} {...props} />
+}
+
+export function useWorkspaceNavigate() {
+  const { prefix } = useContext(WorkspaceScope)
+  const navigate = useNavigate()
+  return (path: string) => navigate(prefix + path)
+}
 
 export function money(cents: string | number) {
   const amount = BigInt(cents)
@@ -100,8 +120,8 @@ export function InvoiceTable({ items }: { items: InvoiceSummary[] }) {
   return <div className="table-wrap"><table>
     <thead><tr><th>Invoice</th><th>Client</th><th>Status</th><th>Payment</th><th className="number">Total</th></tr></thead>
     <tbody>{items.map((item) => <tr key={item.id}>
-      <td><Link className="table-link" to={'/invoices/' + item.id}>#{item.id}</Link><small>{date(item.created_at)}</small></td>
-      <td>{item.client_name ?? 'Walk-in'}</td>
+      <td><WorkspaceLink className="table-link" to={'/invoices/' + item.id}>#{item.id}</WorkspaceLink><small>{date(item.created_at)}</small></td>
+      <td>{item.client_name ?? 'Walk-in'}{item.client_location_name && <small>{item.client_location_name}</small>}</td>
       <td><InvoiceBadge status={item.status} /></td>
       <td>{item.payment_status === 'paid' ? 'Paid' : 'Unpaid'}</td>
       <td className="number">{money(item.total_cents)}</td>
