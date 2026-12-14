@@ -88,14 +88,12 @@ export function NewClient() {
   </>
 }
 
-type LocationResource = ReturnType<typeof useResource<{ items: ClientLocation[] }>>
-
-function Locations({ client, locations }: { client: Client; locations: LocationResource }) {
+function Locations({ client, locations, reload }: { client: Client; locations: ClientLocation[]; reload: () => void }) {
   const target = '/clients/' + client.id + '/locations'
   const save = useSave()
   const action = useAction()
   const [editor, setEditor] = useState<number | 'new' | null>(null)
-  const location = locations.data?.items.find((item) => item.id === editor)
+  const location = locations.find((item) => item.id === editor)
   const editing = !client.archived_at && (editor === 'new' || location)
   const close = () => setEditor(null)
 
@@ -104,20 +102,20 @@ function Locations({ client, locations }: { client: Client; locations: LocationR
     void action.run(async () => {
       await save(target + '/' + item.id + '/archive', 'POST')
       if (editor === item.id) close()
-      locations.reload()
+      reload()
     })
   }
 
   return <Panel title="Locations" extra={!client.archived_at && (
     <button type="button" className="button secondary" onClick={() => setEditor('new')}>Add location</button>
   )}>
-    <Feedback error={locations.error ?? action.error} loading={!locations.data} />
+    <Feedback error={action.error} />
     {editing && <ContactForm key={editor} location target={location ? target + '/' + location.id : target}
-      record={location} done={() => { close(); locations.reload() }}
+      record={location} done={() => { close(); reload() }}
       cancel={<button type="button" className="button secondary" onClick={close}>Cancel</button>} />}
-    {!editing && locations.data?.items.length === 0 && <Feedback empty="No locations added. Invoices use this client’s main billing details." />}
-    {!!locations.data?.items.length && <ul className="client-locations">
-      {locations.data.items.map((item) => {
+    {!editing && locations.length === 0 && <Feedback empty="No locations added. Invoices use this client’s main billing details." />}
+    {!!locations.length && <ul className="client-locations">
+      {locations.map((item) => {
         const emails = [item.email, ...item.additional_emails].filter(Boolean)
         return <li key={item.id} className="client-location">
           <div className="actions"><h3>{item.name}</h3>{item.archived_at && <Badge>Archived</Badge>}</div>
@@ -141,8 +139,7 @@ function Locations({ client, locations }: { client: Client; locations: LocationR
 export function ClientPage() {
   const save = useSave()
   const { id = '' } = useParams()
-  const client = useResource<Client>('/clients/' + id)
-  const locations = useResource<{ items: ClientLocation[] }>('/clients/' + id + '/locations')
+  const client = useResource<Client & { locations: ClientLocation[] }>('/clients/' + id)
   const action = useAction()
   const record = client.data
 
@@ -163,12 +160,12 @@ export function ClientPage() {
     <Feedback error={client.error ?? action.error} loading={!record} />
     {record && <>
       {record.archived_at && <div className="summary-strip"><Badge>Archived</Badge></div>}
-      <Locations key={record.id} client={record} locations={locations} />
+      <Locations key={'locations-' + record.id} client={record} locations={record.locations} reload={client.reload} />
       <Panel title="Main client details">
         <ContactForm key={JSON.stringify(record)} target={'/clients/' + record.id} record={record}
           readOnly={Boolean(record.archived_at)} done={client.reload} />
       </Panel>
-      <InvoiceList key={record.id} title="Invoice history" clientId={record.id} locations={locations.data?.items} />
+      <InvoiceList key={'invoice-history-' + record.id} title="Invoice history" clientId={record.id} locations={record.locations} />
     </>}
   </>
 }

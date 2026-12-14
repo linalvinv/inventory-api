@@ -3,6 +3,7 @@ import z = require('zod')
 import pool = require('../config/database')
 import http = require('../middleware/http')
 import transaction = require('../services/transaction')
+import activity = require('../services/activity')
 import type { PoolClient } from 'pg'
 
 const router = express.Router()
@@ -69,7 +70,11 @@ router.get('/clients', async (request, response) => {
 
 router.get('/clients/:id', async (request, response) => {
   const id = http.id.parse(request.params.id)
-  const result = await pool.query('SELECT * FROM clients WHERE id = $1 AND organization_id = $2',
+  const result = await pool.query(
+    `SELECT c.*, coalesce((
+       SELECT jsonb_agg(l ORDER BY l.archived_at IS NOT NULL, lower(l.name), l.id)
+       FROM client_locations l WHERE l.organization_id = c.organization_id AND l.client_id = c.id
+     ), '[]'::jsonb) AS locations FROM clients c WHERE c.id = $1 AND c.organization_id = $2`,
     [id, response.locals.organization.id])
   if (!result.rowCount) throw new http.HttpError(404, 'Client not found')
   response.json(result.rows[0])
@@ -77,23 +82,31 @@ router.get('/clients/:id', async (request, response) => {
 
 router.post('/clients', async (request, response) => {
   const input = contactInput.parse(request.body)
-  const result = await pool.query(
-    `INSERT INTO clients (${contactColumns}, organization_id) VALUES (${contactInsert}, $8) RETURNING *`,
-    [...contactValues(input), response.locals.organization.id],
-  )
-  response.status(201).json(result.rows[0])
+  const created = await transaction(async (database) => {
+    const { rows: [client] } = await database.query(
+      `INSERT INTO clients (${contactColumns}, organization_id) VALUES (${contactInsert}, $8) RETURNING *`,
+      [...contactValues(input), response.locals.organization.id],
+    )
+    await activity.record(database, response.locals, 'Added client', 'client', client.id, input.name)
+    return client
+  })
+  response.status(201).json(created)
 })
 
 router.put('/clients/:id', async (request, response) => {
   const id = http.id.parse(request.params.id)
   const input = contactInput.parse(request.body)
-  const result = await pool.query(
-    `UPDATE clients SET ${contactUpdate}, updated_at = now()
-     WHERE id = $8 AND archived_at IS NULL AND organization_id = $9 RETURNING *`,
-    [...contactValues(input), id, response.locals.organization.id],
-  )
-  if (!result.rowCount) throw new http.HttpError(404, 'Active client not found')
-  response.json(result.rows[0])
+  const updated = await transaction(async (database) => {
+    const { rows: [client] } = await database.query(
+      `UPDATE clients SET ${contactUpdate}, updated_at = now()
+       WHERE id = $8 AND archived_at IS NULL AND organization_id = $9 RETURNING *`,
+      [...contactValues(input), id, response.locals.organization.id],
+    )
+    if (!client) throw new http.HttpError(404, 'Active client not found')
+    await activity.record(database, response.locals, 'Updated client', 'client', id, input.name)
+    return client
+  })
+  response.json(updated)
 })
 
 router.post('/clients/:id/archive', async (request, response) => {
@@ -138,6 +151,7 @@ router.post('/clients/:id/locations', async (request, response) => {
        VALUES (${contactInsert}, $8, $9) RETURNING *`,
       [...contactValues(input), id, organizationId],
     )
+    await activity.record(database, response.locals, 'Added client location', 'client', id, input.name)
     return result.rows[0]
   })
   response.status(201).json(location)
@@ -156,6 +170,7 @@ router.put('/clients/:id/locations/:locationId', async (request, response) => {
       [...contactValues(input), locationId, id, organizationId],
     )
     if (!result.rowCount) throw new http.HttpError(404, 'Active location not found')
+    await activity.record(database, response.locals, 'Updated client location', 'client', id, input.name)
     return result.rows[0]
   })
   response.json(location)

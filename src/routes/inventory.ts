@@ -4,6 +4,7 @@ import pool = require('../config/database')
 import http = require('../middleware/http')
 import inventory = require('../services/inventory')
 import transaction = require('../services/transaction')
+import activity = require('../services/activity')
 
 const router = express.Router()
 const categoryInput = z.object({ name: z.string().trim().min(1).max(100) }).strict()
@@ -154,8 +155,8 @@ router.post('/products/:id/movements', async (request, response) => {
   const input = movementInput.parse(request.body)
   const organizationId = response.locals.organization.id
   const movement = await transaction(async (client) => {
-    const result = await client.query<{ id: number; quantity: number; archived_at: Date | null }>(
-      'SELECT id, quantity, archived_at FROM products WHERE id = $1 AND organization_id = $2 FOR UPDATE',
+    const result = await client.query<{ id: number; sku: string; quantity: number; archived_at: Date | null }>(
+      'SELECT id, sku, quantity, archived_at FROM products WHERE id = $1 AND organization_id = $2 FOR UPDATE',
       [id, organizationId],
     )
     const product = result.rows[0]
@@ -163,7 +164,12 @@ router.post('/products/:id/movements', async (request, response) => {
     if (product.archived_at && input.kind !== 'adjustment') {
       throw new http.HttpError(409, 'Use a stock adjustment for an archived product')
     }
-    return inventory.recordStockChange(client, organizationId, product, input.quantity_delta, input.kind, input.note)
+    const recorded = await inventory.recordStockChange(client, organizationId, product, input.quantity_delta, input.kind, input.note)
+    const actions = { receipt: 'Received stock', issue: 'Issued stock', adjustment: 'Adjusted stock' }
+    const change = input.quantity_delta > 0 ? '+' + input.quantity_delta : String(input.quantity_delta)
+    await activity.record(client, response.locals, actions[input.kind], 'product', id,
+      product.sku + ' · ' + change + ' (balance ' + recorded.quantity_after + ')')
+    return recorded
   })
   response.status(201).json(movement)
 })

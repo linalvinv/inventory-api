@@ -89,4 +89,12 @@ export type Report = {
 export type User = { id: number; email: string }
 export type Organization = { id: number; name: string; role: 'admin' | 'user' }
 export type Member = User & { role: Organization['role'] }
+export type ActivityEntry = {
+  id: number
+  action: string
+  subject_type: 'invoice' | 'product' | 'client' | 'invitation' | 'member'
+  subject_id: number
+  detail: string
+  created_at: string
+}
 export type Invitation = { id: number; email: string; role: Organization['role']; expires_at: string }

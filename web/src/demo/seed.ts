@@ -1,4 +1,4 @@
-import { dayMs, emptyBusiness } from './data'
+import { addActivity, dayMs, emptyBusiness } from './data'
 import type { DemoBusiness } from './data'
 import { recordMovement, saveCategory, saveProduct } from './inventory'
 import { saveClient, saveLocation } from './clients'
@@ -66,9 +66,9 @@ export function seedBusinesses(): DemoBusiness[] {
   })
   saveClient(northline, { name: 'Evergreen Pop-up' }).archived_at = dateAgo(2)
 
-  sale(northline, restaurant.id, 19, [[notebook, 8], [pouch, 1]], 'paid', pearl.id)
+  const paid = sale(northline, restaurant.id, 19, [[notebook, 8], [pouch, 1]], 'paid', pearl.id)
   sale(northline, studio.id, 10, [[notebook, 1], [pen, 4]], 'paid')
-  sale(northline, restaurant.id, 4, [[planner, 2], [pen, 2]], 'unpaid', sellwood.id)
+  const finalized = sale(northline, restaurant.id, 4, [[planner, 2], [pen, 2]], 'unpaid', sellwood.id)
   sale(northline, null, 3, [[notebook, 1]], 'void')
   sale(northline, null, 1, [[pouch, 3]], 'paid')
   sale(northline, studio.id, 0, [[notebook, 2], [pen, 1]], 'draft')
@@ -77,6 +77,10 @@ export function seedBusinesses(): DemoBusiness[] {
     { id: 3, email: 'teammate@example.test', role: 'user' })
   northline.invitations.push({ id: northline.nextInvitationId++, email: 'newhire@example.test',
     role: 'user', expires_at: dateAgo(-6) })
+  addActivity(northline, 'Received stock', 'product', notebook.id, 'NB-101 · +34 (balance 34)', 3, dateAgo(28))
+  addActivity(northline, 'Marked invoice paid', 'invoice', paid.id, 'Invoice #' + paid.id, 2, dateAgo(18))
+  addActivity(northline, 'Finalized invoice', 'invoice', finalized.id, 'Invoice #' + finalized.id, 3, dateAgo(4))
+  addActivity(northline, 'Invited member', 'invitation', 1, 'newhire@example.test · user', 2, dateAgo(1))
 
   const fern = emptyBusiness({ id: 2, name: 'Fern & Field', role: 'user' })
   const garden = saveCategory(fern, 'Garden supplies').id

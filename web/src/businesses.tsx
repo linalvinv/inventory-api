@@ -6,8 +6,9 @@ import { ClientPage, ClientsPage, NewClient } from './clients'
 import { Dashboard, Reports } from './dashboard'
 import { InventoryPage, NewProduct, ProductPage } from './inventory'
 import { EditInvoice, InvoicePage, InvoicesPage, NewInvoice } from './invoices'
+import { MemberActivity } from './member-activity'
 import type { Invitation, Member, Organization, User } from './models'
-import { Badge, date, Feedback, Field, Header, Panel, PublicHeader } from './ui'
+import { Badge, date, Feedback, Field, Header, Panel, PublicHeader, WorkspaceLink } from './ui'
 
 type BusinessSession = { user: User } & (
   { signOut: () => Promise<void>; demo?: never } |
@@ -181,6 +182,8 @@ export function BusinessWorkspace() {
           <Route path="reports" element={<Reports />} />
           <Route path="members" element={admin ? <Members demo={Boolean(demo)} />
             : <Header title="Members" description="Only business admins can manage members." />} />
+          <Route path="members/:memberId" element={admin ? <MemberActivity />
+            : <Header title="Members" description="Only business admins can manage members." />} />
           <Route path="*" element={<Header title="Page not found"
             actions={<Link className="button" to={prefix}>Back to overview</Link>} />} />
         </Routes>
@@ -241,7 +244,7 @@ function Members({ demo }: { demo: boolean }) {
           <Feedback error={roster.error} loading={!roster.data} />
           {roster.data && <ul className="member-list">
             {roster.data.members.map((member) => <li key={member.id}>
-              <span>{member.email}</span>
+              <WorkspaceLink className="table-link" to={'/members/' + member.id}>{member.email}</WorkspaceLink>
               <Badge tone={member.role === 'admin' ? 'green' : 'neutral'}><span className="capitalize">{member.role}</span></Badge>
             </li>)}
           </ul>}

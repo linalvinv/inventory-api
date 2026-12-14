@@ -1,6 +1,6 @@
 import type { Transport } from '../api'
 import type { Invitation } from '../models'
-import { byName, dayMs, emptyBusiness, findRecord, nextId, page } from './data'
+import { addActivity, byName, dayMs, emptyBusiness, findRecord, nextId, page } from './data'
 import type { DemoBusiness } from './data'
 import { listProducts, recordMovement, saveCategory, saveProduct } from './inventory'
 import { listClients, listLocations, saveClient, saveLocation } from './clients'
@@ -26,7 +26,11 @@ function products(business: DemoBusiness, { method, body, id, action, query }: R
   const product = findRecord(business.products, id, 'Product not found')
   if (action === 'movements') {
     if (method === 'GET') return page(business.movements.filter((movement) => movement.product_id === id).reverse(), query)
-    return recordMovement(business, product, body as Parameters<typeof recordMovement>[2])
+    const movement = recordMovement(business, product, body as Parameters<typeof recordMovement>[2])
+    const actions = { receipt: 'Received stock', issue: 'Issued stock', adjustment: 'Adjusted stock', sale: 'Recorded sale' }
+    const change = movement.quantity_delta > 0 ? '+' + movement.quantity_delta : String(movement.quantity_delta)
+    addActivity(business, actions[movement.kind], 'product', id, product.sku + ' · ' + change + ' (balance ' + movement.quantity_after + ')')
+    return movement
   }
   if (action === 'archive') product.archived_at ??= new Date().toISOString()
   if (method === 'PUT') return saveProduct(business, body as Parameters<typeof saveProduct>[1], id)
@@ -36,7 +40,9 @@ function products(business: DemoBusiness, { method, body, id, action, query }: R
 function clients(business: DemoBusiness, { method, body, id, action, relatedId, relatedAction, query }: Request) {
   if (id === undefined) {
     if (method === 'GET') return listClients(business, query)
-    return saveClient(business, body as Parameters<typeof saveClient>[1])
+    const created = saveClient(business, body as Parameters<typeof saveClient>[1])
+    addActivity(business, 'Added client', 'client', created.id, created.name)
+    return created
   }
   const client = findRecord(business.clients, id, 'Client not found')
   if (action === 'history') return clientHistory(business, id, query)
@@ -48,10 +54,17 @@ function clients(business: DemoBusiness, { method, body, id, action, relatedId, 
       location.archived_at ??= new Date().toISOString()
       return location
     }
-    return saveLocation(business, client, body as Parameters<typeof saveLocation>[2], relatedId)
+    const location = saveLocation(business, client, body as Parameters<typeof saveLocation>[2], relatedId)
+    addActivity(business, relatedId === undefined ? 'Added client location' : 'Updated client location', 'client', id, location.name)
+    return location
   }
   if (action === 'archive') client.archived_at ??= new Date().toISOString()
-  if (method === 'PUT') return saveClient(business, body as Parameters<typeof saveClient>[1], id)
+  if (method === 'PUT') {
+    const updated = saveClient(business, body as Parameters<typeof saveClient>[1], id)
+    addActivity(business, 'Updated client', 'client', id, updated.name)
+    return updated
+  }
+  if (method === 'GET') return { ...client, locations: listLocations(business, id) }
   return client
 }
 
@@ -60,15 +73,30 @@ function invoices(business: DemoBusiness, { method, body, id, action, query }: R
     if (id === undefined) return listInvoices(business, query)
     return viewInvoice(business, findRecord(business.invoices, id, 'Invoice not found'))
   }
-  if (!action) return saveDraft(business, body as Parameters<typeof saveDraft>[1], id)
+  if (!action) {
+    const invoice = saveDraft(business, body as Parameters<typeof saveDraft>[1], id)
+    addActivity(business, id === undefined ? 'Created invoice draft' : 'Updated invoice draft', 'invoice', invoice.id, 'Invoice #' + invoice.id)
+    return invoice
+  }
   if (id === undefined) throw new Error('Invoice not found')
   const invoice = findRecord(business.invoices, id, 'Invoice not found')
-  switch (action) {
-    case 'finalize': return finalizeInvoice(business, invoice)
-    case 'payment': return markPayment(invoice, (body as { payment_status: typeof invoice.payment_status }).payment_status)
-    case 'void': return voidInvoice(invoice, (body as { reason: string }).reason)
-    default: throw new Error('Invoice action not found')
+  const previousStatus = invoice.status
+  const previousPayment = invoice.payment_status
+  if (action === 'payment') {
+    markPayment(invoice, (body as { payment_status: typeof invoice.payment_status }).payment_status)
+    if (invoice.payment_status !== previousPayment) {
+      addActivity(business, 'Marked invoice ' + invoice.payment_status, 'invoice', id, 'Invoice #' + id)
+    }
+  } else if (action === 'finalize' || action === 'void') {
+    if (action === 'finalize') finalizeInvoice(business, invoice)
+    else voidInvoice(invoice, (body as { reason: string }).reason)
+    if (invoice.status !== previousStatus) {
+      addActivity(business, action === 'finalize' ? 'Finalized invoice' : 'Voided invoice', 'invoice', id, 'Invoice #' + id)
+    }
+  } else {
+    throw new Error('Invoice action not found')
   }
+  return invoice
 }
 
 function invitations(business: DemoBusiness, { method, body, id, action }: Request) {
@@ -80,11 +108,19 @@ function invitations(business: DemoBusiness, { method, body, id, action }: Reque
     const invite = { id: business.nextInvitationId++, email, role, expires_at: new Date(Date.now() + 7 * dayMs).toISOString() }
     if (existing < 0) business.invitations.push(invite)
     else business.invitations[existing] = invite
+    addActivity(business, 'Invited member', 'invitation', invite.id, email + ' · ' + role)
     return { token: 'demo' }
   }
   const invite = findRecord(business.invitations, id, 'Sample invitation not found')
-  if (action === 'accept') business.members.push({ id: nextId(business.members), email: invite.email, role: invite.role })
-  else if (method !== 'DELETE') throw new Error('Invitation action not found')
+  if (action === 'accept') {
+    const member = { id: nextId(business.members), email: invite.email, role: invite.role }
+    business.members.push(member)
+    addActivity(business, 'Joined business', 'member', member.id, 'Accepted invitation as ' + member.role, member.id)
+  } else if (method === 'DELETE') {
+    addActivity(business, 'Revoked invitation', 'invitation', id, invite.email + ' · ' + invite.role)
+  } else {
+    throw new Error('Invitation action not found')
+  }
   business.invitations = business.invitations.filter((item) => item.id !== id)
   return { ok: true }
 }
@@ -102,6 +138,12 @@ function route(business: DemoBusiness, resource: string | undefined, request: Re
     case 'invitations':
       if (business.organization.role !== 'admin') throw new Error('Only business admins can manage members')
       if (resource === 'invitations') return invitations(business, request)
+      if (request.id !== undefined && request.action === 'activity') {
+        const member = findRecord(business.members, request.id, 'Member not found')
+        const entries = business.activity.filter((entry) => entry.actorId === member.id)
+          .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id - a.id)
+        return { member, ...page(entries, request.query) }
+      }
       return { members: business.members, invitations: business.invitations }
     default: throw new Error('Page not found in the demo')
   }

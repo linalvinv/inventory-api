@@ -1,4 +1,4 @@
-import type { Category, Client, ClientLocation, Invitation, Invoice, InvoiceLine, Member, Movement, Organization, Page, Product } from '../models'
+import type { ActivityEntry, Category, Client, ClientLocation, Invitation, Invoice, InvoiceLine, Member, Movement, Organization, Page, Product } from '../models'
 
 export type DemoLine = InvoiceLine & { unit_cost_cents: number; category_name: string | null }
 export type DemoInvoice = Omit<Invoice, 'items'> & { items: DemoLine[] }
@@ -14,6 +14,7 @@ export type DemoBusiness = {
   invoices: DemoInvoice[]
   members: Member[]
   invitations: Invitation[]
+  activity: Array<ActivityEntry & { actorId: number }>
   nextInvitationId: number
 }
 
@@ -23,8 +24,20 @@ export const dayMs = 86_400_000
 export function emptyBusiness(organization: Organization): DemoBusiness {
   return {
     organization, categories: [], products: [], movements: [], clients: [], locations: [], invoices: [],
-    members: [{ ...demoUser, role: organization.role }], invitations: [], nextInvitationId: 1,
+    members: [{ ...demoUser, role: organization.role }], invitations: [], activity: [], nextInvitationId: 1,
   }
+}
+
+export function addActivity(
+  business: DemoBusiness,
+  action: string,
+  subject_type: ActivityEntry['subject_type'],
+  subject_id: number,
+  detail: string,
+  actorId = demoUser.id,
+  created_at = new Date().toISOString(),
+) {
+  business.activity.push({ id: nextId(business.activity), actorId, action, subject_type, subject_id, detail, created_at })
 }
 
 export function findRecord<T extends { id: number }>(items: T[], id: number, missing: string) {

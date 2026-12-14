@@ -1,4 +1,6 @@
 import type { PoolClient } from 'pg'
+import type { ActivityActor } from '../models'
+import activity = require('./activity')
 import http = require('../middleware/http')
 import inventory = require('./inventory')
 import transaction = require('./transaction')
@@ -11,7 +13,13 @@ type Draft = {
   tax_bps: number
   items: Line[]
 }
-type Invoice = { id: number; status: 'draft' | 'finalized' | 'void'; client_id: number | null; client_location_id: number | null }
+type Invoice = {
+  id: number
+  status: 'draft' | 'finalized' | 'void'
+  payment_status: 'paid' | 'unpaid'
+  client_id: number | null
+  client_location_id: number | null
+}
 type LockedProduct = {
   id: number
   sku: string
@@ -24,7 +32,7 @@ type LockedProduct = {
 
 async function lockInvoice(client: PoolClient, organizationId: number, id: number) {
   const result = await client.query<Invoice>(
-    `SELECT id, status, client_id, client_location_id
+    `SELECT id, status, payment_status, client_id, client_location_id
      FROM invoices WHERE id = $1 AND organization_id = $2 FOR UPDATE`, [id, organizationId],
   )
   const invoice = result.rows[0]
@@ -64,7 +72,8 @@ function calculateTotals(draft: Draft) {
   return { subtotal, discount, tax, total: taxable + tax }
 }
 
-async function saveDraft(organizationId: number, input: Draft, id: number | null) {
+async function saveDraft(actor: ActivityActor, input: Draft, id: number | null) {
+  const organizationId = actor.organization.id
   const totals = calculateTotals(input)
 
   return transaction(async (client) => {
@@ -107,11 +116,13 @@ async function saveDraft(organizationId: number, input: Draft, id: number | null
         [id, item.product_id, item.quantity, item.unit_price_cents, organizationId],
       )
     }
+    await activity.record(client, actor, invoice ? 'Updated invoice draft' : 'Created invoice draft', 'invoice', id, 'Invoice #' + id)
     return id
   })
 }
 
-async function finalizeInvoice(organizationId: number, id: number) {
+async function finalizeInvoice(actor: ActivityActor, id: number) {
+  const organizationId = actor.organization.id
   return transaction(async (client) => {
     const invoice = await lockInvoice(client, organizationId, id)
     if (invoice.status === 'finalized') return
@@ -150,21 +161,26 @@ async function finalizeInvoice(organizationId: number, id: number) {
        WHERE id = $1 AND organization_id = $3`,
       [id, snapshot, organizationId],
     )
+    await activity.record(client, actor, 'Finalized invoice', 'invoice', id, 'Invoice #' + id)
   })
 }
 
-async function markPayment(organizationId: number, id: number, status: 'paid' | 'unpaid') {
+async function markPayment(actor: ActivityActor, id: number, status: 'paid' | 'unpaid') {
+  const organizationId = actor.organization.id
   return transaction(async (client) => {
     const invoice = await lockInvoice(client, organizationId, id)
     if (invoice.status === 'void') throw new http.HttpError(409, 'Cannot change payment status for a void invoice')
+    if (invoice.payment_status === status) return
     await client.query(
       'UPDATE invoices SET payment_status = $2, updated_at = now() WHERE id = $1 AND organization_id = $3',
       [id, status, organizationId],
     )
+    await activity.record(client, actor, 'Marked invoice ' + status, 'invoice', id, 'Invoice #' + id)
   })
 }
 
-async function voidInvoice(organizationId: number, id: number, reason: string) {
+async function voidInvoice(actor: ActivityActor, id: number, reason: string) {
+  const organizationId = actor.organization.id
   return transaction(async (client) => {
     const invoice = await lockInvoice(client, organizationId, id)
     if (invoice.status === 'void') return
@@ -173,6 +189,7 @@ async function voidInvoice(organizationId: number, id: number, reason: string) {
       `UPDATE invoices SET status = 'void', voided_at = now(), void_reason = $2, updated_at = now()
        WHERE id = $1 AND organization_id = $3`, [id, reason, organizationId],
     )
+    await activity.record(client, actor, 'Voided invoice', 'invoice', id, 'Invoice #' + id)
   })
 }
 

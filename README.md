@@ -25,6 +25,7 @@ To share the app across devices, put the production server behind an HTTPS rever
 - Create an account with an email and a password of at least 12 characters. Create a business from **Your businesses**, then use the sidebar to switch between the businesses you belong to. Each business has its own products, categories, clients, invoices, and reports.
 - The person who creates a business becomes an **Admin**. Both **Admin** and **User** can use the business's operational features. Admins can also view the roster and create or revoke invitations.
 - From **Members**, enter the invitee's email and role and share the generated link. The invitee signs in or registers with that email and accepts the invitation. Links expire after seven days and can be used once. Create a new link to replace an existing one.
+- Admins can select a member's email in **Members** to view their activity in that business. The log includes invoice and payment changes, invitations, stock movements, and client and location edits. Run `npm run db:setup` to enable logging on an existing database. Activity is recorded from that point forward.
 
 ### Upgrade an existing database
 

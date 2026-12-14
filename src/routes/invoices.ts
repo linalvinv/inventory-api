@@ -119,21 +119,21 @@ router.get('/invoices/:id', async (request, response) => {
 
 router.post('/invoices', async (request, response) => {
   const organizationId = response.locals.organization.id
-  const id = await invoices.saveDraft(organizationId, draftInput.parse(request.body), null)
+  const id = await invoices.saveDraft(response.locals, draftInput.parse(request.body), null)
   response.status(201).json(await getInvoice(organizationId, id))
 })
 
 router.put('/invoices/:id', async (request, response) => {
   const id = http.id.parse(request.params.id)
   const organizationId = response.locals.organization.id
-  await invoices.saveDraft(organizationId, draftInput.parse(request.body), id)
+  await invoices.saveDraft(response.locals, draftInput.parse(request.body), id)
   response.json(await getInvoice(organizationId, id))
 })
 
 router.post('/invoices/:id/finalize', async (request, response) => {
   const id = http.id.parse(request.params.id)
   const organizationId = response.locals.organization.id
-  await invoices.finalizeInvoice(organizationId, id)
+  await invoices.finalizeInvoice(response.locals, id)
   response.json(await getInvoice(organizationId, id))
 })
 
@@ -141,7 +141,7 @@ router.patch('/invoices/:id/payment', async (request, response) => {
   const id = http.id.parse(request.params.id)
   const input = z.object({ payment_status: z.enum(['paid', 'unpaid']) }).strict().parse(request.body)
   const organizationId = response.locals.organization.id
-  await invoices.markPayment(organizationId, id, input.payment_status)
+  await invoices.markPayment(response.locals, id, input.payment_status)
   response.json(await getInvoice(organizationId, id))
 })
 
@@ -149,7 +149,7 @@ router.post('/invoices/:id/void', async (request, response) => {
   const id = http.id.parse(request.params.id)
   const input = z.object({ reason: z.string().trim().min(1).max(500) }).strict().parse(request.body)
   const organizationId = response.locals.organization.id
-  await invoices.voidInvoice(organizationId, id, input.reason)
+  await invoices.voidInvoice(response.locals, id, input.reason)
   response.json(await getInvoice(organizationId, id))
 })
 

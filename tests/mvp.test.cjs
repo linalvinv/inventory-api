@@ -249,6 +249,31 @@ test('accounts can switch datasets and invitations enforce business membership a
   const { body: invoice } = await post(first + '/invoices', colleague, { items, client_id: client.id })
   await post(second + '/invoices/' + invoice.id + '/finalize', owner, undefined, 404)
   await post(first + '/invoices/' + invoice.id + '/finalize', colleague, undefined, 200)
+  const colleagueId = roster.members.find((member) => member.email === 'colleague@example.test').id
+  const activityPath = '/members/' + colleagueId + '/activity'
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await request(first + '/invoices/' + invoice.id + '/payment', {
+      method: 'PATCH', cookie: colleague, json: { payment_status: 'paid' }, status: 200,
+    })
+  }
+  await read(first + activityPath, colleague, 403)
+  await read(first + activityPath, outsider, 404)
+  const { body: memberActivity } = await read(first + activityPath, owner)
+  assert.equal(memberActivity.member.role, 'user')
+  assert.deepEqual(memberActivity.items.map(({ action }) => action), [
+    'Marked invoice paid', 'Finalized invoice', 'Created invoice draft', 'Added client', 'Received stock', 'Joined business',
+  ])
+  assert.equal(memberActivity.items[0].subject_id, invoice.id)
+  const { body: pagedActivity } = await read(first + activityPath + '?limit=1&page=2', owner)
+  assert.equal(pagedActivity.total, 6)
+  assert.equal(pagedActivity.items[0].action, 'Finalized invoice')
+  const { body: adminActivity } = await read(second + activityPath, owner)
+  assert.deepEqual(adminActivity.items.map(({ action }) => action), ['Invited member', 'Joined business'])
+  assert.match(adminActivity.items[0].detail, /other@example.test/)
+  assert.equal(Object.hasOwn(adminActivity.items[0], 'token_hash'), false)
+  const ownerId = roster.members.find((member) => member.email === 'owner@example.test').id
+  const { body: ownerActivity } = await read(second + '/members/' + ownerId + '/activity', owner)
+  assert.deepEqual(ownerActivity.items.map(({ action }) => action), ['Revoked invitation', 'Invited member'])
   assert.equal((await read(first + '/analytics', colleague)).body.net_sales_cents, '199')
   assert.equal((await read(second + '/analytics', colleague)).body.net_sales_cents, '0')
 
@@ -289,6 +314,8 @@ test('client locations are scoped and finalized invoices preserve their billing 
   const branchPath = chainPath + '/locations/' + branch.id
   await post(chainPath + '/locations', { name: 'Uptown', email: 'uptown@example.test' })
   assert.deepEqual((await get(chainPath + '/locations')).items.map(({ name }) => name), ['Downtown', 'Uptown'])
+  assert.deepEqual((await get(chainPath)).locations.map(({ name }) => name), ['Downtown', 'Uptown'])
+  assert.deepEqual((await get('/clients/' + unrelated.id)).locations, [])
   assert.equal((await get('/clients?q=orders%40example.test')).items[0].location_count, 2)
   assert.equal((await get('/clients?q=uptown')).items[0].id, chain.id)
   await request(otherBusiness + chainPath + '/locations', { cookie, status: 404 })

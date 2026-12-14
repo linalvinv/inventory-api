@@ -14,7 +14,7 @@ import organizations = require('./routes/organizations')
 const app = express()
 const host = '127.0.0.1'
 const port = Number(process.env.PORT ?? 3001)
-const readinessQuery = { text: 'SELECT client_location_id FROM invoices LIMIT 0', query_timeout: 2_000 }
+const readinessQuery = { text: 'SELECT id FROM member_activity LIMIT 0', query_timeout: 2_000 }
 
 if (!Number.isInteger(port) || port < 1 || port > 65_535) {
   throw new Error('PORT must be an integer between 1 and 65535')

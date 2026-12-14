@@ -38,6 +38,21 @@ CREATE TABLE IF NOT EXISTS organization_members (
 
 CREATE INDEX IF NOT EXISTS organization_members_user ON organization_members (user_id, organization_id);
 
+CREATE TABLE IF NOT EXISTS member_activity (
+    id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    organization_id integer NOT NULL,
+    actor_user_id integer NOT NULL,
+    action text NOT NULL,
+    subject_type text NOT NULL CHECK (subject_type IN ('invoice', 'product', 'client', 'invitation', 'member')),
+    subject_id integer NOT NULL,
+    detail text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    FOREIGN KEY (organization_id, actor_user_id) REFERENCES organization_members (organization_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS member_activity_history
+    ON member_activity (organization_id, actor_user_id, created_at DESC, id DESC);
+
 CREATE TABLE IF NOT EXISTS organization_invites (
     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     organization_id integer NOT NULL REFERENCES organizations (id),
