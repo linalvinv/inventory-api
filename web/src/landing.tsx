@@ -20,7 +20,7 @@ export function Landing({ demoOnly = false }: { demoOnly?: boolean }) {
       <section className="hero">
         <h1>Stock, clients,<br />and sales <em>in sync.</em></h1>
         <p>{demoOnly
-          ? 'Explore a sample inventory and invoicing workspace. Changes stay in your browser and reset on refresh.'
+          ? 'Switch between an office supplier, a garden wholesaler, and a restaurant packaging company. Sample data resets on refresh.'
           : 'Track inventory, create invoices, and give your team a shared workspace for each business.'}</p>
         <div className="actions">
           {!demoOnly && <Link className="button" to="/register">Create an account</Link>}

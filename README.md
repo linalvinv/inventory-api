@@ -38,7 +38,7 @@ The demo build and preview can run without PostgreSQL or Express. See the [Verce
 
 ## Accounts and businesses
 
-- Open **Try the demo** or go to `/demo` to explore the full workspace with sample businesses. Try stock changes, client records, invoice workflows, sales reports, and sample invitations. The demo runs in the browser and resets when you refresh, exit, or select **Reset demo**.
+- Open `/demo` and use the **Business** menu to switch between Northline Supply (office supplies), Fern & Field (garden supplies), and Cascade Packaging (restaurant packaging). Each has its own clients, sales, stock, and team. The demo visitor is an admin in all three so you can open any member’s activity log. Changes reset when you refresh, exit, or select **Reset demo**.
 - Create an account with an email and a password of at least 12 characters. Create a business from **Your businesses**, then use the sidebar to switch between the businesses you belong to. Each business has its own products, categories, clients, invoices, and reports.
 - The person who creates a business becomes an **Admin**. Both **Admin** and **User** can use the business's operational features. Admins can also view the roster and create or revoke invitations.
 - From **Members**, enter the invitee's email and role and share the generated link. The invitee signs in or registers with that email and accepts the invitation. Links expire after seven days and can be used once. Create a new link to replace an existing one.
@@ -57,7 +57,7 @@ Refresh **Your businesses** to open the imported inventory.
 ## Workflows
 
 - Create categories and products, receive or issue inventory, and review the movement history. Each stock change records its signed quantity, resulting balance, and reason.
-- Add locations from a client’s detail page to give branches their own contacts and billing addresses. Enter extra email addresses separated by commas on a client or location. In the demo, open **Harbor Table Restaurants** under **Clients** to see two branches and their invoice history.
+- Add locations from a client’s detail page to give branches their own contacts and billing addresses. Enter extra email addresses separated by commas on a client or location. In Northline Supply, open **Clients** and select **Harbor Table Restaurants** to compare invoices for the main office, two active branches, and an archived kiosk.
 - Create a client or use a walk-in invoice. Add line items and enter any fixed USD discount and applicable tax percentage. Saving a draft leaves stock available. Finalizing checks available stock and records all deductions in one transaction.
 - Select a client’s location on an invoice to use that branch’s contact and address. **Main billing details** uses the parent client. Finalized invoices retain the billing details recorded at the time of sale.
 - Track paid or unpaid status separately from finalization. Print a finalized invoice or save it as a PDF from the browser print dialog. Void a finalized invoice with a reason. Record physically returned stock as an adjustment with the invoice number in its reference.
