@@ -180,15 +180,18 @@ td small { display: block; color: var(--muted); margin-top: 4px; }
 .hero h1 em { color: #196448; font-family: Georgia, serif; font-weight: 400; white-space: nowrap; }
 .hero p { max-width: 470px; font-size: 1.18rem; color: #40584c; }
 .hero .button { min-height: 44px; padding-inline: 16px; }
+.demo-workflow-heading { margin: 0 0 14px; font-size: clamp(21px, 3vw, 28px); letter-spacing: -.03em; }
+.demo-workflows { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 14px; }
 .landing-demo {
   display: grid;
+  align-content: start;
   gap: 8px;
   padding: 22px clamp(18px, 3vw, 32px);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: white;
 }
-.landing-demo h2 { font-size: clamp(21px, 3vw, 28px); letter-spacing: -.03em; }
+.landing-demo h3 { margin: 0; font-size: 1.05rem; }
 .landing-demo p, .demo-notice p { color: var(--muted); }
 .demo-notice {
   display: flex;

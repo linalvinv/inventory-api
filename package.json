@@ -27,10 +27,12 @@
   },
   "scripts": {
     "build": "npm run typecheck && tsc --rootDir src --outDir dist && vite build web",
+    "build:demo": "tsc -p web/tsconfig.json && vite build web --mode demo --outDir dist-demo",
     "db:claim": "node --env-file=.env scripts/claim-legacy.cjs",
     "db:setup": "node --env-file=.env scripts/setup-database.cjs",
     "dev": "node --env-file=.env --import tsx --watch src/server.ts",
     "dev:web": "vite web",
+    "preview:demo": "vite preview web --mode demo --outDir dist-demo",
     "start": "node --env-file=.env dist/server.js",
     "test": "node --env-file=.env --test tests/*.test.cjs",
     "typecheck": "tsc --noEmit && tsc -p web/tsconfig.json"

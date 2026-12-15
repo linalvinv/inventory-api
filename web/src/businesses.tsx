@@ -12,7 +12,7 @@ import { Badge, date, Feedback, Field, Header, Panel, PublicHeader, WorkspaceLin
 
 type BusinessSession = { user: User } & (
   { signOut: () => Promise<void>; demo?: never } |
-  { demo: { reset: () => void }; signOut?: never }
+  { demo: { reset: () => void; demoOnly: boolean }; signOut?: never }
 )
 
 type BusinessContext = BusinessSession & {
@@ -88,7 +88,8 @@ export function Businesses() {
 
   return <>
     <PublicHeader home={demo ? '/' : '/businesses'}>
-      {signOut ? <SignOut signOut={signOut} /> : <Link className="button" to="/register">Create an account</Link>}
+      {signOut && <SignOut signOut={signOut} />}
+      {demo && !demo.demoOnly && <Link className="button" to="/register">Create an account</Link>}
     </PublicHeader>
     <main className="business-directory">
       {demo && <DemoNotice reset={demo.reset} />}

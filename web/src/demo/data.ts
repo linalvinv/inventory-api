@@ -19,6 +19,7 @@ export type DemoBusiness = {
 }
 
 export const demoUser = { id: 1, email: 'operator@example.test' }
+export const demoOverviewPath = '/demo/organizations/1'
 export const dayMs = 86_400_000
 
 export function emptyBusiness(organization: Organization): DemoBusiness {

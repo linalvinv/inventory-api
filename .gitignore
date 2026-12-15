@@ -1,5 +1,6 @@
 node_modules/
 .env
 dist/
+dist-demo/
 coverage/
 startup.txt

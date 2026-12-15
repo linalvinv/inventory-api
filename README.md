@@ -19,6 +19,23 @@ For development, run `npm run dev` and `npm run dev:web` in separate terminals. 
 
 To share the app across devices, put the production server behind an HTTPS reverse proxy that preserves the original `Host` header. Set `APP_ORIGIN` to the exact HTTPS origin, such as `https://inventory.example.com`, without a trailing slash. This enables secure session cookies and limits API requests to that address. Share invitation links from the HTTPS site.
 
+## Deploy the portfolio demo to Vercel
+
+The static demo uses fictional data and runs in the browser. It has a public landing page with shortcuts to the inventory, invoice, and member workflows.
+
+```bash
+npm ci
+npm run build:demo
+npm run preview:demo
+```
+
+1. Push the repository to GitHub. In a Vercel Hobby account, choose **Add New**, then **Project**, and import the repository.
+2. Leave **Root Directory** at the repository root and use Node.js 26. The root `vercel.json` sets the Vite preset, the `npm run build:demo` command, the `web/dist-demo` output directory, and routing for nested demo URLs.
+3. Leave **Environment Variables** empty. To show a **View source** link, set the optional `VITE_SOURCE_URL` to the HTTPS URL of your public repository.
+4. Click **Deploy**. Open the production URL in a private window and refresh a nested demo page to verify public access and routing. Use the production URL as your résumé link.
+
+The demo build and preview can run without PostgreSQL or Express. See the [Vercel Vite guide](https://vercel.com/docs/frameworks/frontend/vite) for SPA routing.
+
 ## Accounts and businesses
 
 - Open **Try the demo** or go to `/demo` to explore the full workspace with sample businesses. Try stock changes, client records, invoice workflows, sales reports, and sample invitations. The demo runs in the browser and resets when you refresh, exit, or select **Reset demo**.
